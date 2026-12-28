@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Liham
+GenericName=Mail Client
+Comment=Read and send email
+Exec=liham
+Icon=liham
+Terminal=false
+Categories=Network;Email;
+Keywords=mail;email;imap;
+StartupWMClass=liham

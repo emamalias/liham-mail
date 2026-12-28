@@ -1,0 +1,26 @@
+[package]
+name = "liham"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A fast, private mail client for Linux"
+publish = false
+
+[features]
+# Lets a script click, type and take screenshots in debug builds. See README.
+driver = ["gpui-kit/driver"]
+# The same in release builds, only for scripts/drive.py --bench.
+bench = ["driver", "gpui-kit/driver-in-release"]
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4.46"
+futures.workspace = true
+gpui-kit = "1.1.0"
+image = { version = "0.25", default-features = false }
+liham-engine = { path = "../engine" }
+liham-render = { path = "../render" }
+notify-rust = "4.19.1"
+tempfile = "3"

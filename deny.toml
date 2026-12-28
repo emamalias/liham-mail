@@ -1,0 +1,20 @@
+# cargo deny check
+[licenses]
+allow = [
+    "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib",
+    "BSL-1.0", "MPL-2.0", "Unicode-3.0", "CC0-1.0", "CDLA-Permissive-2.0", "blessing", "WTFPL",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Fixed in zbus 5.19.1, which Cargo.lock has. Drop this once the advisory lists it." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not unsafe. async-imap needs it too." },
+]

@@ -1,0 +1,24 @@
+[package]
+name = "liham-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Draws HTML mail without a web view, for Liham"
+publish = false
+
+[dependencies]
+linebender_resource_handle = "0.1.1"
+kurbo = "0.13"
+peniko = "0.6"
+anyrender = "0.16.0"
+anyrender_vello_cpu = "0.20.0"
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "floats", "complex-scripts"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = "=0.3.0-beta.8"
+data-url = "0.3"
+fontique = "0.14"
+futures.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

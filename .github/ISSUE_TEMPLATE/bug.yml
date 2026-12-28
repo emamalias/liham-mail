@@ -1,0 +1,29 @@
+name: Something doesn't work
+description: A bug, a crash, or a message that looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove names, addresses and passwords. Report security problems privately, from the Security tab.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: Steps, a screenshot, or the source of a message with personal details removed. Does it also happen with `liham --demo`?
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      placeholder: Distribution, desktop, graphics card, Liham version or commit
+  - type: input
+    id: provider
+    attributes:
+      label: Mail provider or server, if it matters
