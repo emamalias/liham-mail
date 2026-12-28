@@ -4906,6 +4906,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "hickory-resolver",
+ "html-escape",
  "keyring",
  "lettre",
  "mail-parser",

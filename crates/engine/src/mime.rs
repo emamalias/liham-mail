@@ -33,10 +33,16 @@ pub fn header_info(raw: &[u8]) -> Option<NewMessage> {
         to: list(msg.to()),
         cc: list(msg.cc()),
         reply_to: list(msg.reply_to()),
-        subject: clean(msg.subject().unwrap_or("")),
+        subject: subject(msg.subject().unwrap_or("")),
         date: msg.date().map(|d| d.to_timestamp()).unwrap_or(0),
         ..Default::default()
     })
+}
+
+/// Some senders put HTML codes such as `&ndash;` in the subject, where they
+/// mean nothing. Decoded before cleaning, so a code can't smuggle anything in.
+pub fn subject(s: &str) -> String {
+    clean(&html_escape::decode_html_entities(s))
 }
 
 /// Strip control and bidi-override characters that could disguise a sender,
@@ -187,6 +193,14 @@ mod tests {
         assert_eq!(safe_file_name("..."), "attachment");
         assert!(safe_file_name(&"a".repeat(500)).len() <= 180);
         assert_eq!(clean("Boss\r\nBcc: x"), "Boss Bcc: x");
+    }
+
+    #[test]
+    fn html_codes_in_subjects_are_decoded() {
+        assert_eq!(header_info(b"Subject: Developer &ndash; Remote\r\n\r\n").unwrap().subject, "Developer \u{2013} Remote");
+        assert_eq!(subject("Tom &amp; Ana&#39;s &#x2014; plan"), "Tom & Ana's \u{2014} plan");
+        assert_eq!(subject("R&D, AT&T; a&b=c &nothing; &"), "R&D, AT&T; a&b=c &nothing; &");
+        assert_eq!(subject("invoice&#x202E;fdp&#13;&#10;Bcc: x"), "invoicefdp Bcc: x");
     }
 
     #[test]

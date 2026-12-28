@@ -21,6 +21,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 rustls-platform-verifier = "0.7.1"
 keyring = "4.2.0"
 ammonia = "4.2.7"
+html-escape = "0.2.15"
 hickory-resolver = "0.26.4"
 zeroize = "1.9.2"
 futures.workspace = true

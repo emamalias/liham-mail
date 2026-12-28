@@ -39,6 +39,24 @@ fn redo_snippets(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Subjects saved before HTML codes in them were decoded.
+fn redo_subjects(c: &Connection) -> Result<()> {
+    if c.query_row("SELECT 1 FROM settings WHERE key='subjects' AND value='2'", [], |_| Ok(())).optional()?.is_some() {
+        return Ok(());
+    }
+    let old: Vec<(i64, String)> = c
+        .prepare("SELECT id,subject FROM messages WHERE subject LIKE '%&%;%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let tx = c.unchecked_transaction()?;
+    for (id, subject) in old {
+        tx.execute("UPDATE messages SET subject=? WHERE id=?", params![mime::subject(&subject), id])?;
+    }
+    tx.execute("INSERT OR REPLACE INTO settings VALUES('subjects','2')", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
 const SCHEMA: &str = include_str!("schema.sql");
 
 const MSG_COLS: &str = "m.id,m.account_id,m.folder_id,m.uid,m.thread_id,m.rfc_id,m.refs,m.from_name,m.from_email,\
@@ -117,6 +135,7 @@ impl Store {
             [],
         )?;
         redo_snippets(&write)?;
+        redo_subjects(&write)?;
         let read = open(path, key)?;
         Ok(Store { write: Mutex::new(write), read: Mutex::new(read) })
     }
@@ -988,6 +1007,18 @@ mod tests {
         let open = || Store::open(&dir.0.join("m.db"), Some(&"ab".repeat(32))).unwrap();
         assert_eq!(shown(&open()), "Hello there");
         assert_eq!(open().setting("snippets").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn old_subjects_are_decoded_once() {
+        let (dir, s, a, f) = setup();
+        let id = s.insert_messages(a, f, &[msg(1, "a", &[], "Remote &ndash; &amp;lt;")]).unwrap()[0];
+        s.set_setting("subjects", "1").unwrap();
+        drop(s);
+        for _ in 0..2 {
+            let s = Store::open(&dir.0.join("m.db"), Some(&"ab".repeat(32))).unwrap();
+            assert_eq!(s.message(id).unwrap().unwrap().subject, "Remote \u{2013} &lt;");
+        }
     }
 
     fn msg(uid: u32, id: &str, refs: &[&str], subject: &str) -> NewMessage {
