@@ -18,6 +18,8 @@ blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["
 blitz-html = { version = "=0.3.0-beta.8", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
 blitz-traits = "=0.3.0-beta.8"
+# The version blitz uses; it does not re-export the display values.
+style = { package = "stylo", version = "0.26" }
 data-url = "0.3"
 fontique = "0.14"
 futures.workspace = true

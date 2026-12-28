@@ -172,3 +172,45 @@ fn hostile_nesting_does_not_take_the_app_down() {
     t.0.send(Command::Open { page: 2, source: source("<p>fine</p>"), width: 400.0, scale: 1.0 });
     t.next(|o| matches!(o, Output::Ready { page: 2, .. }).then_some(()));
 }
+
+#[test]
+fn tables_with_missing_parts_still_show() {
+    let text = "<p>Hi there</p><p>Thanks</p>";
+    let whole = T::open(source(text)).ready().1;
+    for html in [
+        "<table><tr><td style='display:block'>TEXT</td></tr></table>",
+        "<table><tr><td>&nbsp;</td><td style='display:block;margin:0 auto;max-width:300px'>TEXT</td><td>&nbsp;</td></tr></table>",
+        "<table><tr style='display:block'><td>TEXT</td></tr></table>",
+        "<table><tbody style='display:block'><tr><td>TEXT</td></tr></tbody></table>",
+        "<table style='display:block'><tr><td>TEXT</td></tr></table>",
+        "<table><tr><td style='float:left'>TEXT</td></tr></table>",
+        "<div style='display:table'>TEXT</div>",
+        "<div style='display:inline-table'>TEXT</div>",
+        "<div style='display:table'><div style='display:table-cell'>TEXT</div></div>",
+    ] {
+        let height = T::open(source(&html.replace("TEXT", text))).ready().1;
+        assert!(height >= whole, "{height} < {whole}: {html}");
+    }
+    let hidden = T::open(source("<table><tr><td>a</td><td style='display:none'><p>b</p><p>c</p><p>d</p></td></tr></table>")).ready().1;
+    assert!(hidden < 40, "{hidden}");
+}
+
+#[test]
+fn columns_stack_only_while_the_window_is_narrow() {
+    let cell = |c: &str| format!("<td class='c' bgcolor='{c}' style='height:50px;width:50%;padding:0'></td>");
+    let html = format!(
+        "<style>@media (max-width:300px){{.c{{display:block;width:100%!important}}}}</style>\
+         <table width='100%' cellspacing='0'><tr>{}{}</tr></table>",
+        cell("#ff0000"),
+        cell("#0000ff")
+    );
+    let mut t = T::open(source(&html));
+    assert_eq!(t.ready().1, 50);
+    for (width, height) in [(200.0, 100), (400.0, 50), (250.0, 100), (400.0, 50)] {
+        t.0.send(Command::Resize { page: 1, width, scale: 1.0 });
+        assert_eq!(t.ready().1, height, "at {width}");
+    }
+    t.0.send(Command::Resize { page: 1, width: 200.0, scale: 1.0 });
+    let tile = t.tile(0);
+    assert_eq!((at(&tile, 100, 25), at(&tile, 100, 75)), ((255, 0, 0), (0, 0, 255)));
+}

@@ -1,4 +1,5 @@
 use crate::net::MailNet;
+use crate::tables;
 use crate::tint::Tint;
 use crate::{Command, Link, Look, Output, PageId, Rgb, Source, TILE};
 use anyrender::ImageRenderer;
@@ -67,6 +68,9 @@ pub struct Page {
     generation: u64,
     hovered: Option<NodeId>,
     selecting: bool,
+    /// Boxes added to complete tables, and the width in CSS pixels they are for.
+    table_boxes: Vec<NodeId>,
+    boxed_at: f32,
 }
 
 fn css(l: &Look, font: &str) -> String {
@@ -119,6 +123,8 @@ impl Page {
             generation: 0,
             hovered: None,
             selecting: false,
+            table_boxes: vec![],
+            boxed_at: 0.0,
         }
     }
 
@@ -142,10 +148,33 @@ impl Page {
 
     fn resolve(&mut self) {
         self.doc.set_viewport(viewport(self.width, self.scale, self.zoom));
-        self.doc.resolve_frame(Default::default());
+        // The sender's media queries can give another width other gaps.
+        let css_width = self.width / self.zoom;
+        let stale = css_width != self.boxed_at;
+        if stale && !self.table_boxes.is_empty() {
+            tables::remove(&mut self.doc, std::mem::take(&mut self.table_boxes));
+            self.rebuild();
+        } else {
+            self.doc.resolve_frame(Default::default());
+        }
+        if stale {
+            self.table_boxes = tables::fill(&mut self.doc);
+            self.boxed_at = css_width;
+            if !self.table_boxes.is_empty() {
+                self.rebuild();
+            }
+        }
         // Pictures inside the message were delivered during the first pass.
         self.doc.handle_messages();
         self.doc.resolve_frame(Default::default());
+    }
+
+    /// Lays out every box again, needed after boxes were added or removed.
+    fn rebuild(&mut self) {
+        let incremental = self.doc.incremental_layout();
+        self.doc.set_incremental_layout(false);
+        self.doc.resolve_frame(Default::default());
+        self.doc.set_incremental_layout(incremental);
     }
 
     fn content_width(&self) -> f32 {

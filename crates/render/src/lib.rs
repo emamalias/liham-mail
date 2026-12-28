@@ -7,6 +7,7 @@
 
 mod net;
 mod page;
+mod tables;
 mod tint;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
