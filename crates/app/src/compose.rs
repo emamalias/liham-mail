@@ -17,6 +17,7 @@ use std::time::Duration;
 
 pub enum ComposeEvent {
     Closed,
+    Minimized,
     Send(Box<Draft>),
 }
 
@@ -184,6 +185,18 @@ impl Compose {
         };
         if let Err(e) = result {
             self.error = Some(format!("Couldn't save this draft: {e:#}"));
+        }
+        cx.notify();
+    }
+
+    pub fn draft_id(&self) -> Option<i64> {
+        self.draft.id
+    }
+
+    fn toggle_minimized(&mut self, cx: &mut Context<Self>) {
+        self.minimized = !self.minimized;
+        if self.minimized {
+            cx.emit(ComposeEvent::Minimized);
         }
         cx.notify();
     }
@@ -417,8 +430,7 @@ impl Render for Compose {
             .border_b_1()
             .border_color(t.border)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.minimized = !this.minimized;
-                cx.notify();
+                this.toggle_minimized(cx);
             }))
             .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
@@ -429,8 +441,7 @@ impl Render for Compose {
                     .tooltip(if self.minimized { "Open" } else { "Minimize" })
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
-                        this.minimized = !this.minimized;
-                        cx.notify();
+                        this.toggle_minimized(cx);
                     })),
             )
             .child(

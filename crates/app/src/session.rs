@@ -1,7 +1,7 @@
 //! What outlives the window: the mail engine, and telling about new mail.
 
-use crate::app::Mail;
-use crate::{Start, sound};
+use crate::app::{Mail, Quit};
+use crate::{Start, instance, sound};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
@@ -10,7 +10,11 @@ use gpui_kit::*;
 use liham_engine::{AccountId, Engine, Event, MessageId, Status};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// Go on as the newly installed version after quitting.
+pub static RESTART: AtomicBool = AtomicBool::new(false);
 
 pub enum Mailbox {
     Opening,
@@ -76,11 +80,14 @@ pub fn start(demo: bool, hidden: bool, asked: Option<UnboundedReceiver<()>>, cx:
     if let Some(mut asked) = asked {
         cx.spawn(async move |cx| {
             while asked.next().await.is_some() {
-                cx.update(|cx| show(None, cx));
+                cx.update(|cx| if instance::updated() { restart(cx) } else { show(None, cx) });
             }
         })
         .detach();
     }
+    // For the whole program, so it works wherever the focus is. The window is
+    // busy while it hands out a key, hence later.
+    cx.on_action(|_: &Quit, cx| cx.defer(quit));
     // The window opens at once. The keyring may first ask for a password, so
     // the mail store is opened meanwhile.
     let opening = cx.background_spawn(async move { if demo { Engine::demo() } else { Engine::open() } });
@@ -131,6 +138,29 @@ pub fn start(demo: bool, hidden: bool, asked: Option<UnboundedReceiver<()>>, cx:
     if !hidden {
         show(None, cx);
     }
+}
+
+fn quit(cx: &mut App) {
+    let s = current(cx).read(cx);
+    let mut now = true;
+    if let (Shown::Yes(window), Some(mail)) = (&s.window, s.mail.clone()) {
+        let asked = window.update(cx, |_, window, cx| mail.update(cx, |mail, cx| mail.may_quit(window, cx)));
+        now = asked.ok().and_then(Result::ok).unwrap_or(true);
+    }
+    if now {
+        cx.quit();
+    }
+}
+
+/// Makes way for the version that was installed since we started.
+fn restart(cx: &mut App) {
+    if RESTART.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if let Some(mail) = current(cx).read(cx).mail.clone() {
+        let _ = mail.update(cx, |mail, cx| mail.keep_place(cx));
+    }
+    quit(cx);
 }
 
 fn handle(batch: Vec<Event>, cx: &mut App) {

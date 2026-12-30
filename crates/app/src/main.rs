@@ -46,6 +46,9 @@ fn main() {
         app::bind_keys(cx);
         session::start(demo, hidden, asked, cx);
     });
+    if session::RESTART.load(std::sync::atomic::Ordering::Relaxed) {
+        instance::become_installed();
+    }
 }
 
 /// What the window shows: the mailbox, or why it isn't there yet.

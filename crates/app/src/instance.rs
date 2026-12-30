@@ -1,11 +1,15 @@
-//! One Liham per mailbox. Starting it again brings the running one forward.
+//! One Liham per mailbox. Starting it again brings the running one forward,
+//! or replaces it when a newer one was installed meanwhile.
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 const SHOW: &[u8] = b"show";
@@ -69,11 +73,58 @@ fn ask(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Where this program was started from, also when that file was replaced since.
+pub fn program() -> Result<PathBuf> {
+    let path = std::env::current_exe()?;
+    let text = path.to_str().context("The path to Liham isn't valid text")?;
+    // Linux adds this when the file was replaced.
+    Ok(text.strip_suffix(" (deleted)").map_or_else(|| path.clone(), PathBuf::from))
+}
+
+/// Another version is installed where this one came from.
+pub fn updated() -> bool {
+    program().is_ok_and(|p| replaced(Path::new("/proc/self/exe"), &p))
+}
+
+fn replaced(running: &Path, installed: &Path) -> bool {
+    let (Ok(old), Ok(new)) = (running.metadata(), installed.metadata()) else { return false };
+    // Installers make it executable last, so this also means it is complete.
+    new.is_file() && new.mode() & 0o100 != 0 && (old.dev(), old.ino()) != (new.dev(), new.ino())
+}
+
+/// Continues as the installed version. Our lock and socket end with us.
+pub fn become_installed() {
+    let e = match program() {
+        Ok(p) => Command::new(p).exec().into(),
+        Err(e) => e,
+    };
+    eprintln!("Couldn't start the new version, so this one goes on: {e:#}");
+    eprintln!("{}", Command::new("/proc/self/exe").exec());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
     use futures::StreamExt;
+
+    #[test]
+    fn notices_a_new_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        let make = |p: &Path, mode| {
+            std::fs::write(p, "x").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        make(&old, 0o755);
+        assert!(!replaced(&old, &old));
+        assert!(!replaced(&old, &new), "removed, not updated");
+        make(&new, 0o600);
+        assert!(!replaced(&old, &new), "still being copied");
+        make(&new, 0o755);
+        assert!(replaced(&old, &new));
+    }
 
     #[test]
     fn the_second_one_asks_the_first_to_show_itself() {

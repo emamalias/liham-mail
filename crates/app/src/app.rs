@@ -312,6 +312,13 @@ impl Mail {
         if this.accounts.is_empty() {
             this.add_account(None, window, cx);
         }
+        if let Some(id) = this.engine.store().setting("reopen").and_then(|s| s.parse().ok()) {
+            let _ = this.engine.store().set_setting("reopen", "");
+            let draft = this.engine.store().drafts().unwrap_or_default().into_iter().find(|d| d.0.id == Some(id));
+            if let Some((draft, _)) = draft {
+                this.write(draft, window, cx);
+            }
+        }
         this.reload(cx);
         this
     }
@@ -809,6 +816,8 @@ impl Mail {
                 this.reload(cx);
                 cx.notify();
             }
+            // Its fields are gone, and keys need somewhere to go.
+            ComposeEvent::Minimized => this.focus.focus(window, cx),
             ComposeEvent::Send(d) => this.deliver(Draft::clone(d), window, cx),
         });
         self.compose = Some((c, sub));
@@ -975,8 +984,20 @@ impl Mail {
         true
     }
 
+    /// The email being written opens again after a restart.
+    pub fn keep_place(&mut self, cx: &mut Context<Self>) {
+        let Some((c, _)) = &self.compose else { return };
+        let id = c.update(cx, |c, cx| {
+            c.save(cx);
+            c.draft_id()
+        });
+        if let Some(id) = id {
+            let _ = self.engine.store().set_setting("reopen", &id.to_string());
+        }
+    }
+
     /// Quitting waits a moment when mail is still on its way out.
-    fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((c, _)) = &self.compose {
             c.update(cx, |c, cx| c.save(cx));
         }
@@ -2237,11 +2258,6 @@ impl Render for Mail {
             }))
             .on_action(cx.listener(|this, _: &Refresh, _, _| this.engine.sync_now()))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if this.may_quit(window, cx) {
-                    cx.quit();
-                }
-            }))
             .child(self.render_top(cx))
             .child(div().flex_1().min_h_0().w_full().relative().child(mailbox).children(compose).children(self.render_toasts(cx)))
     }

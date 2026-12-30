@@ -20,10 +20,8 @@ pub fn set(on: bool) -> Result<()> {
             _ => Ok(()),
         };
     }
-    let program = std::env::current_exe()?;
+    let program = crate::instance::program()?;
     let program = program.to_str().context("The path to Liham isn't valid text")?;
-    // Linux adds this when the program was updated while running.
-    let program = program.strip_suffix(" (deleted)").unwrap_or(program);
     std::fs::create_dir_all(file.parent().context("No autostart folder")?)?;
     std::fs::write(&file, entry(program))?;
     Ok(())
