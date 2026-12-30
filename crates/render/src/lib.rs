@@ -7,6 +7,7 @@
 
 mod net;
 mod page;
+mod preview;
 mod tables;
 mod tint;
 
@@ -14,6 +15,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
+
+pub use preview::{Preview, preview};
 
 pub type PageId = u64;
 /// Fetches a picture and passes its bytes on, or None when it can't.

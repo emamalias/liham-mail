@@ -850,7 +850,7 @@ impl Mail {
         }
         // Kept in memory-backed storage where the system has it, never next to the encrypted mail.
         let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
-        let dir = base.join("liham-forward").join(engine::now().to_string());
+        let dir = base.join(crate::preview::FORWARDED).join(engine::now().to_string());
         let engine = self.engine.clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut missing = 0;

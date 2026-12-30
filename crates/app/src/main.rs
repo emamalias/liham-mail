@@ -6,6 +6,7 @@ mod compose;
 mod icons;
 mod instance;
 mod mailview;
+mod preview;
 mod reader;
 mod session;
 mod setup;

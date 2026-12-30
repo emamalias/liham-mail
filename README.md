@@ -45,6 +45,7 @@ Launch, processor and memory are for the small demo mailbox; the 1.1 ms and 3.2 
 
 - **All your accounts** in one inbox, or one at a time, as conversations.
 - **Search** that answers while you type, also offline.
+- **Look before you send.** Hover an attachment to see its first page, picture or text.
 - **Undo send.** Every email counts down first. Take it back, or send it right away.
 - **The keyboard.** `J` and `K` to move, `E` to archive, `R` to reply, `/` to search, `Z` to undo. The rest is in Settings.
 - **Desktop manners.** Light and dark, notifications that open the email, a quiet chime you can turn off.

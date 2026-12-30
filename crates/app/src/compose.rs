@@ -1,6 +1,7 @@
 //! Writing mail, in a panel that leaves the mailbox usable behind it.
 
 use crate::icons::I;
+use crate::preview::FilePreview;
 use crate::util;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -9,6 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use liham_engine::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +38,8 @@ pub struct Compose {
     subject: Entity<InputState>,
     body: Entity<TextareaState>,
     copies: bool,
+    /// Kept, so hovering a file again shows it at once.
+    previews: HashMap<PathBuf, Entity<FilePreview>>,
     suggest: Option<(Field, Vec<Address>, usize)>,
     suggesting: Option<Task<()>>,
     error: Option<String>,
@@ -124,6 +128,7 @@ impl Compose {
             bcc,
             subject,
             body,
+            previews: HashMap::new(),
             suggest: None,
             suggesting: None,
             error: None,
@@ -305,6 +310,12 @@ impl Compose {
             });
         })
         .detach();
+    }
+
+    fn preview(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) -> Entity<FilePreview> {
+        let preview = self.previews.entry(path.clone()).or_insert_with(|| cx.new(|cx| FilePreview::new(path, cx))).clone();
+        preview.update(cx, |p, cx| p.refresh(window.scale_factor(), cx));
+        preview
     }
 
     // ---- drawing --------------------------------------------------------
@@ -541,15 +552,27 @@ impl Render for Compose {
                         .rounded(t.radius)
                         .bg(t.muted)
                         .text_size(px(13.))
-                        .child(Icon::new(I::Paperclip).size(px(14.)).text_color(t.muted_foreground))
-                        .child(div().max_w(px(200.)).truncate().child(name))
-                        .child(match bytes {
-                            Some(b) => div().text_color(t.muted_foreground).child(util::size(b)),
-                            None => div().text_color(t.danger).child("missing"),
-                        })
+                        .child(
+                            h_flex()
+                                .id(("file", i))
+                                .h_full()
+                                .gap_2()
+                                .child(Icon::new(I::Paperclip).size(px(14.)).text_color(t.muted_foreground))
+                                .child(div().max_w(px(200.)).truncate().child(name))
+                                .child(match bytes {
+                                    Some(b) => div().text_color(t.muted_foreground).child(util::size(b)),
+                                    None => div().text_color(t.danger).child("missing"),
+                                })
+                                .tooltip_show_delay(Duration::from_millis(250))
+                                .tooltip({
+                                    let (this, path) = (cx.entity(), p.clone());
+                                    move |window, cx| this.update(cx, |this, cx| this.preview(path.clone(), window, cx)).into()
+                                }),
+                        )
                         .child(Button::new(("detach", i)).ghost().xsmall().icon(Icon::new(I::X)).tooltip("Remove").on_click(cx.listener(
                             move |this, _, _, cx| {
-                                this.draft.attachments.remove(i);
+                                let path = this.draft.attachments.remove(i);
+                                this.previews.remove(&path);
                                 this.changed(cx);
                             },
                         )))
