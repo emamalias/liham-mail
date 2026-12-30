@@ -1,85 +1,88 @@
 extern crate gpui_kit as gpui;
 
 mod app;
+mod autostart;
 mod compose;
 mod icons;
+mod instance;
 mod mailview;
 mod reader;
+mod session;
 mod setup;
 mod sound;
 mod theme;
 mod util;
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
+use instance::Claim;
+use session::Mailbox;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Liham, a mail client\n\nUsage: liham [--demo]\n\n  --demo   Open a sample mailbox. Nothing is saved and nothing is sent."
+            "Liham, a mail client\n\nUsage: liham [--background | --demo]\n\n  --background   Start without a window, to tell you about new mail.\n  --demo         Open a sample mailbox. Nothing is saved and nothing is sent."
         );
         return;
     }
     let demo = args.iter().any(|a| a == "--demo");
-    gpui_kit::application().with_assets(icons::Assets).run(move |cx| {
+    let hidden = !demo && args.iter().any(|a| a == "--background");
+    let asked = match demo {
+        true => None,
+        false => match liham_engine::engine::data_dir().and_then(|dir| instance::claim(&dir, !hidden)) {
+            Ok(Claim::First(asked)) => Some(asked),
+            Ok(Claim::Running) => return,
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        },
+    };
+    gpui_kit::application().with_assets(icons::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx| {
         gpui_kit::init(cx);
         theme::load_fonts(cx);
         theme::apply(theme::Appearance::System, None, cx);
         app::bind_keys(cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(820.), px(520.))),
-            app_id: Some("liham".into()),
-            titlebar: Some(TitlebarOptions { title: Some("Liham".into()), ..TitleBar::title_bar_options() }),
-            ..TitleBar::window_options()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Start::new(demo, window, cx))).detach();
-        cx.activate(true);
+        session::start(demo, hidden, asked, cx);
     });
 }
 
-/// The window opens at once. The keyring may first ask for a password, so the
-/// mail store is opened meanwhile.
-enum Start {
-    Opening { slow: bool },
-    Failed(String),
-    Ready(Entity<app::Mail>),
+/// What the window shows: the mailbox, or why it isn't there yet.
+struct Start {
+    slow: bool,
+    mail: Option<Entity<app::Mail>>,
 }
 
 impl Start {
-    fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        use liham_engine::Engine;
-        let opening = cx.background_spawn(async move { if demo { Engine::demo() } else { Engine::open() } });
-        cx.spawn_in(window, async move |this, cx| {
-            let opened = opening.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                *this = match opened {
-                    Ok((engine, events)) => Start::Ready(cx.new(|cx| app::Mail::new(engine, events, window, cx))),
-                    Err(e) => Start::Failed(format!("{e:#}")),
-                };
-                cx.notify();
-            });
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let session = session::current(cx);
+        cx.observe_in(&session, window, |this, _, window, cx| {
+            this.fill(window, cx);
+            cx.notify();
         })
         .detach();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
             let _ = this.update(cx, |this, cx| {
-                if let Start::Opening { slow } = this {
-                    *slow = true;
-                    cx.notify();
-                }
+                this.slow = true;
+                cx.notify();
             });
         })
         .detach();
-        Start::Opening { slow: false }
+        let mut this = Start { slow: false, mail: None };
+        this.fill(window, cx);
+        this
+    }
+
+    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = session::current(cx);
+        let Mailbox::Ready(engine) = &session.read(cx).mailbox else { return };
+        if self.mail.is_none() {
+            let (engine, status) = (engine.clone(), session.read(cx).status.clone());
+            let mail = cx.new(|cx| app::Mail::new(engine, status, window, cx));
+            session::attach(&mail, window, cx);
+            self.mail = Some(mail);
+        }
     }
 }
 
@@ -87,15 +90,17 @@ impl Render for Start {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::component::{ActiveTheme as _, v_flex};
         let t = cx.theme();
-        let (title, text) = match self {
-            Start::Ready(mail) => return mail.clone().into_any_element(),
-            Start::Opening { slow: false } => return div().size_full().bg(t.sidebar).into_any_element(),
-            Start::Opening { .. } => (
+        if let Some(mail) = &self.mail {
+            return mail.clone().into_any_element();
+        }
+        let (title, text) = match &session::current(cx).read(cx).mailbox {
+            Mailbox::Failed(why) => ("Liham can't open your mail", why.clone()),
+            _ if !self.slow => return div().size_full().bg(t.sidebar).into_any_element(),
+            _ => (
                 "Opening your mail",
                 "Waiting for the system keyring. If it asks for a password, that is the one that unlocks your mail on this computer."
                     .to_string(),
             ),
-            Start::Failed(why) => ("Liham can't open your mail", why.clone()),
         };
         v_flex()
             .size_full()

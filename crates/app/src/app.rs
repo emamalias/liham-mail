@@ -5,9 +5,7 @@ use crate::icons::I;
 use crate::reader::{Reader, ReaderEvent, Reply, avatar};
 use crate::setup::{Setup, SetupEvent};
 use crate::theme::{self, Appearance};
-use crate::{sound, util};
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use crate::{autostart, session, sound, util};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -210,23 +208,23 @@ pub struct Mail {
     appearance: Appearance,
     notify: bool,
     sound: bool,
+    background: bool,
     send_delay: i64,
     focus: FocusHandle,
     closing: bool,
     _subs: Vec<Subscription>,
-    _events: Task<()>,
 }
 
 const ROW: f32 = 82.;
 const HEADING: f32 = 34.;
 
 impl Mail {
-    pub fn new(engine: Engine, mut events: UnboundedReceiver<Event>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let engine = Arc::new(engine);
+    pub fn new(engine: Arc<Engine>, status: HashMap<AccountId, Status>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = engine.store();
         let appearance = Appearance::parse(store.setting("appearance"));
         let notify = store.setting("notify").as_deref() != Some("off");
         let sound = store.setting("sound").as_deref() != Some("off");
+        let background = store.setting("background").as_deref() == Some("on");
         let send_delay = store.setting("send_delay").and_then(|s| s.parse().ok()).unwrap_or(10);
         theme::apply(appearance, Some(window), cx);
 
@@ -268,26 +266,13 @@ impl Mail {
                 }
             }),
         ];
-        let task = cx.spawn_in(window, async move |this, cx| {
-            while let Some(first) = events.next().await {
-                // Take everything that is waiting, so a sync redraws once.
-                let mut batch = vec![first];
-                while let Ok(e) = events.try_recv() {
-                    batch.push(e);
-                }
-                if this.update_in(cx, |this, window, cx| this.handle(batch, window, cx)).is_err() {
-                    return;
-                }
-                cx.background_executor().timer(Duration::from_millis(30)).await;
-            }
-        });
         let handle = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| handle.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true));
         focus.focus(window, cx);
         let mut this = Mail {
             screen: Screen::Mailbox,
             accounts,
-            status: HashMap::new(),
+            status,
             folders: vec![],
             view: View::Role(Role::Inbox, None),
             unread_only: false,
@@ -317,12 +302,12 @@ impl Mail {
             appearance,
             notify,
             sound,
+            background,
             send_delay,
             focus,
             closing: false,
             engine,
             _subs: subs,
-            _events: task,
         };
         if this.accounts.is_empty() {
             this.add_account(None, window, cx);
@@ -333,7 +318,7 @@ impl Mail {
 
     // ---- data -----------------------------------------------------------
 
-    fn handle(&mut self, batch: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn handle(&mut self, batch: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
         for e in batch {
             match e {
@@ -341,22 +326,7 @@ impl Mail {
                 Event::Status(id, s) => {
                     self.status.insert(id, s);
                 }
-                Event::NewMail { message, count, from, subject, .. } => {
-                    changed = true;
-                    if self.notify && !window.is_window_active() && !self.engine.is_demo() {
-                        let clicked = notify(count, from, subject);
-                        cx.spawn_in(window, async move |this, cx| {
-                            // Dropped when the notification goes away without a click.
-                            if clicked.await.is_ok() {
-                                let _ = this.update_in(cx, |this, window, cx| this.open_notified(message, window, cx));
-                            }
-                        })
-                        .detach();
-                        if self.sound {
-                            sound::chime();
-                        }
-                    }
-                }
+                Event::NewMail { .. } => changed = true,
                 Event::Sent(id) => {
                     if let Some(o) = self.outgoing.iter_mut().find(|o| o.id == id) {
                         o.sent = Some(Instant::now());
@@ -512,7 +482,7 @@ impl Mail {
     }
 
     /// A notification was clicked: come forward with that email open.
-    fn open_notified(&mut self, id: MessageId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_notified(&mut self, id: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         let Some(m) = self.engine.store().message(id).ok().flatten() else {
             return self.say("That email isn't in your inbox anymore.".into(), None, cx);
@@ -963,6 +933,16 @@ impl Mail {
         cx.notify();
     }
 
+    fn set_background(&mut self, on: bool, cx: &mut Context<Self>) {
+        // The sample mailbox leaves the computer as it is.
+        let done = if self.engine.is_demo() { Ok(()) } else { autostart::set(on) };
+        match done.and_then(|()| self.engine.store().set_setting("background", if on { "on" } else { "off" })) {
+            Ok(()) => self.background = on,
+            Err(e) => self.say(format!("Couldn't change this: {e:#}"), None, cx),
+        }
+        cx.notify();
+    }
+
     fn edit_signature(&mut self, a: &Account, window: &mut Window, cx: &mut Context<Self>) {
         let (name, sig) = (a.config.display_name.clone(), a.config.signature.clone());
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name));
@@ -983,8 +963,20 @@ impl Mail {
         cx.notify();
     }
 
-    /// Closing waits a moment when mail is still on its way out.
+    /// Closing the window. In the background, sending goes on without it.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !session::stays(cx) {
+            return self.may_quit(window, cx);
+        }
+        if let Some((c, _)) = &self.compose {
+            c.update(cx, |c, cx| c.save(cx));
+        }
+        self.engine.finish();
+        true
+    }
+
+    /// Quitting waits a moment when mail is still on its way out.
+    fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((c, _)) = &self.compose {
             c.update(cx, |c, cx| c.save(cx));
         }
@@ -1021,7 +1013,13 @@ impl Mail {
 
     fn render_top(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
-        TitleBar::new().h(px(56.)).pl_4().bg(t.sidebar).border_b_0().child(
+        // The close button skips the window's own question, so ask here too.
+        let close = cx.listener(|this, _: &ClickEvent, window, cx| {
+            if this.may_close(window, cx) {
+                window.remove_window();
+            }
+        });
+        TitleBar::new().on_close_window(close).h(px(56.)).pl_4().bg(t.sidebar).border_b_0().child(
             h_flex()
                 .w_full()
                 .gap_4()
@@ -1948,7 +1946,7 @@ impl Mail {
                                 .child(heading("General"))
                                 .child(line("Appearance", "System follows your desktop.").child(looks))
                                 .child(line("Undo send", "How long an email waits, so you can take it back.").child(delays))
-                                .child(line("Notifications", "Tell me about new mail while Liham is in the background.").child(
+                                .child(line("Notifications", "Tell me about new mail while I'm not looking at Liham.").child(
                                     Switch::new("notify").checked(self.notify).accessibility_label("Notifications").on_click(cx.listener(
                                         |this, on: &bool, _, cx| {
                                             this.notify = *on;
@@ -1972,6 +1970,18 @@ impl Mail {
                                                 }
                                                 cx.notify();
                                             })),
+                                    ),
+                                )
+                                .child(
+                                    line(
+                                        "Run in the background",
+                                        "Keep checking for mail after the window is closed, and start when I log in. Ctrl Q still quits.",
+                                    )
+                                    .child(
+                                        Switch::new("background")
+                                            .checked(self.background)
+                                            .accessibility_label("Run in the background")
+                                            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_background(*on, cx))),
                                     ),
                                 ),
                         )
@@ -2091,37 +2101,6 @@ fn private_dir(dir: &std::path::Path) -> bool {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir).is_ok()
-}
-
-/// Shows a notification. The answer arrives when it is clicked.
-fn notify(count: usize, from: String, subject: String) -> futures::channel::oneshot::Receiver<()> {
-    let (clicked, answer) = futures::channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let title = if count > 1 { format!("{count} new emails") } else { from };
-        let markup = notify_rust::get_capabilities().is_ok_and(|c| c.iter().any(|c| c == "body-markup"));
-        let shown = notify_rust::Notification::new()
-            .appname("Liham")
-            .icon("liham")
-            .summary(&title)
-            .body(&if markup { plain_body(&subject) } else { subject })
-            .action("default", "Open")
-            // We play our own, so a desktop that has one shouldn't add to it.
-            .hint(notify_rust::Hint::SuppressSound(true))
-            .show();
-        if let Ok(shown) = shown {
-            shown.wait_for_action(|action| {
-                if action == "default" {
-                    let _ = clicked.send(());
-                }
-            });
-        }
-    });
-    answer
-}
-
-/// The sender wrote the subject, so it must not become links or formatting.
-fn plain_body(subject: &str) -> String {
-    subject.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 impl Render for Mail {
@@ -2259,7 +2238,7 @@ impl Render for Mail {
             .on_action(cx.listener(|this, _: &Refresh, _, _| this.engine.sync_now()))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if this.may_close(window, cx) {
+                if this.may_quit(window, cx) {
                     cx.quit();
                 }
             }))

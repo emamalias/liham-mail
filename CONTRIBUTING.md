@@ -28,7 +28,7 @@ The first build compiles a database, a TLS library and a UI toolkit, so it takes
 | --- | --- |
 | `crates/engine` | Everything about mail, with no interface: IMAP sync, sending, storage, search, HTML cleaning. |
 | `crates/render` | Cleaned HTML in, picture tiles out, on its own thread. |
-| `crates/app` | The window. `app.rs` holds the mailbox, `reader.rs` a conversation, `compose.rs` writing, `setup.rs` adding an account. |
+| `crates/app` | The window, and `session.rs` for what goes on without it. `app.rs` holds the mailbox, `reader.rs` a conversation, `compose.rs` writing, `setup.rs` adding an account. |
 
 A change you make to a mail is stored first, shown at once and sent to the server afterwards. Sync brings back what the server says. So the interface never waits for the network, and `Undo` works offline. `store.rs` and `sync.rs` are the two files to read for this.
 

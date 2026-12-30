@@ -48,6 +48,7 @@ Launch, processor and memory are for the small demo mailbox; the 1.1 ms and 3.2 
 - **Undo send.** Every email counts down first. Take it back, or send it right away.
 - **The keyboard.** `J` and `K` to move, `E` to archive, `R` to reply, `/` to search, `Z` to undo. The rest is in Settings.
 - **Desktop manners.** Light and dark, notifications that open the email, a quiet chime you can turn off.
+- **New mail without the window.** Turn on *Run in the background* in Settings, and Liham keeps checking after you close it and starts when you log in.
 - **Easy setup.** Type your address and Liham looks for the servers. You can also set host, port and security yourself.
 
 <img src="docs/images/undo-send.png" alt="An email counting down, with Send now and Undo">
