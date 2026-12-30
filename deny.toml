@@ -15,6 +15,5 @@ unknown-git = "deny"
 
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "Fixed in zbus 5.19.1, which Cargo.lock has. Drop this once the advisory lists it." },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not unsafe. async-imap needs it too." },
 ]
