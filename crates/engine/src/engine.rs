@@ -266,6 +266,17 @@ impl Engine {
         self.rt.spawn(async move { done(images::fetch(&url).await.ok()) });
     }
 
+    pub fn attachment(&self, id: MessageId, index: usize) -> impl Future<Output = Result<Vec<u8>>> + Send + 'static {
+        let shared = self.shared.clone();
+        self.spawn(async move {
+            tokio::task::spawn_blocking(move || {
+                let raw = shared.store.raw_body(id)?.context("This message isn't on this computer")?;
+                mime::attachment_bytes(&raw, index)
+            })
+            .await?
+        })
+    }
+
     /// Writes an attachment to the folder under a name that is free there.
     pub fn save_attachment(&self, id: MessageId, a: &Attachment, dir: PathBuf) -> impl Future<Output = Result<PathBuf>> + Send + 'static {
         let shared = self.shared.clone();

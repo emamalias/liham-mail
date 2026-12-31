@@ -2,6 +2,7 @@
 
 use crate::icons::I;
 use crate::mailview::{self, Handle, MailView};
+use crate::preview::FilePreview;
 use crate::{theme, util};
 use futures::StreamExt;
 use gpui_kit::base::TextSelection;
@@ -15,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use liham_engine::*;
 use liham_render::{Link, Look, Output, Renderer, Rgb, Source};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,6 +57,8 @@ pub struct Reader {
     pub thread: Option<i64>,
     prefer: MessageId,
     entries: Vec<Entry>,
+    /// Of the files hovered in this conversation.
+    previews: HashMap<(MessageId, usize), Entity<FilePreview>>,
     me: Vec<String>,
     scroll: ScrollHandle,
     next_page: u64,
@@ -78,6 +82,7 @@ impl Reader {
             thread: None,
             prefer: 0,
             entries: vec![],
+            previews: HashMap::new(),
             me: vec![],
             scroll: ScrollHandle::new(),
             next_page: 1,
@@ -120,6 +125,7 @@ impl Reader {
         for e in std::mem::take(&mut self.entries) {
             Self::release(e.view, window, cx);
         }
+        self.previews.clear();
         self.thread = None;
         cx.notify();
     }
@@ -628,6 +634,14 @@ impl Reader {
         .into_any_element()
     }
 
+    fn preview(&mut self, id: MessageId, a: &Attachment, window: &Window, cx: &mut Context<Self>) -> Entity<FilePreview> {
+        let engine = self.engine.clone();
+        let new = || cx.new(|cx| FilePreview::in_mail(engine, id, a.clone(), cx));
+        let preview = self.previews.entry((id, a.index)).or_insert_with(new).clone();
+        preview.update(cx, |p, cx| p.refresh(window.scale_factor(), cx));
+        preview
+    }
+
     fn render_file(&self, id: MessageId, a: &Attachment, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.theme().clone();
         let file = a.clone();
@@ -652,6 +666,11 @@ impl Reader {
             .cursor_pointer()
             .hover(|s| s.bg(t.list_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.save(id, file.clone(), cx)))
+            .tooltip_show_delay(Duration::from_millis(250))
+            .tooltip({
+                let (this, file) = (cx.entity(), a.clone());
+                move |window, cx| this.update(cx, |this, cx| this.preview(id, &file, window, cx)).into()
+            })
             .child(Icon::new(icon).size(px(18.)).text_color(t.muted_foreground))
             .child(
                 v_flex()

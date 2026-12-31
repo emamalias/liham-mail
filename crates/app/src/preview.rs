@@ -1,9 +1,11 @@
-//! The card over an attachment, so the wrong file is noticed before it is sent.
+//! The card over an attachment: to notice the wrong file before it is sent, and
+//! to look at a received one without saving it.
 
 use crate::util;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use liham_engine::{Attachment, Engine, MessageId};
 use liham_render::Preview;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,8 +24,14 @@ enum Content {
     Note(&'static str),
 }
 
+enum From {
+    Disk(PathBuf),
+    /// Drawn from the message itself; nothing is written to disk.
+    Mail(Arc<Engine>, MessageId, Attachment),
+}
+
 pub struct FilePreview {
-    path: PathBuf,
+    from: From,
     /// Size and time of the file that `content` shows.
     seen: Option<(u64, Option<SystemTime>)>,
     content: Content,
@@ -31,9 +39,17 @@ pub struct FilePreview {
 }
 
 impl FilePreview {
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn on_disk(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self::new(From::Disk(path), cx)
+    }
+
+    pub fn in_mail(engine: Arc<Engine>, id: MessageId, file: Attachment, cx: &mut Context<Self>) -> Self {
+        Self::new(From::Mail(engine, id, file), cx)
+    }
+
+    fn new(from: From, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.replace(Content::Loading, cx)).detach();
-        FilePreview { path, seen: None, content: Content::Loading, loading: None }
+        FilePreview { from, seen: None, content: Content::Loading, loading: None }
     }
 
     fn replace(&mut self, content: Content, cx: &mut App) {
@@ -42,30 +58,44 @@ impl FilePreview {
         }
     }
 
-    /// The file is read when it is sent, so show how it is now.
+    /// A file on disk is read when it is sent, so show how it is now.
     pub fn refresh(&mut self, scale: f32, cx: &mut Context<Self>) {
-        let now = std::fs::metadata(&self.path).ok().map(|m| (m.len(), m.modified().ok()));
+        let now = match &self.from {
+            From::Disk(path) => std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok())),
+            From::Mail(_, _, file) => Some((file.size as u64, None)),
+        };
         if now.is_some() && now == self.seen {
             return;
         }
         self.seen = now;
         self.replace(Content::Loading, cx);
-        let path = self.path.clone();
         let (width, height) = ((WIDTH * scale) as u32, (HEIGHT * scale) as u32);
-        let drawing = cx.background_spawn(async move { liham_render::preview(&path, width, height) });
+        let drawing = match &self.from {
+            From::Disk(path) => {
+                let path = path.clone();
+                cx.background_spawn(async move { liham_render::preview(&path, width, height).ok() })
+            }
+            From::Mail(engine, id, file) => {
+                let data = engine.attachment(*id, file.index);
+                cx.background_spawn(async move { Some(liham_render::preview_bytes(&data.await.ok()?, width, height)) })
+            }
+        };
         self.loading = Some(cx.spawn(async move |this, cx| {
             let drawn = drawing.await;
             let _ = this.update(cx, |this, cx| {
                 let content = match drawn {
-                    Ok(Preview::Picture { width, height, pixels, pages }) => match image::RgbaImage::from_raw(width, height, pixels) {
+                    Some(Preview::Picture { width, height, pixels, pages }) => match image::RgbaImage::from_raw(width, height, pixels) {
                         Some(buffer) => Content::Picture(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])), pages),
                         None => Content::Note("No preview for this file"),
                     },
-                    Ok(Preview::Text(t)) => Content::Text(opening(&t).into()),
-                    Ok(Preview::Locked) => Content::Note("This PDF needs a password to open"),
-                    Ok(Preview::Empty) => Content::Note("This file is empty"),
-                    Ok(Preview::Unknown) => Content::Note("No preview for this file"),
-                    Err(_) => Content::Note("This file can't be read. It may have been moved or deleted."),
+                    Some(Preview::Text(t)) => Content::Text(opening(&t).into()),
+                    Some(Preview::Locked) => Content::Note("This PDF needs a password to open"),
+                    Some(Preview::Empty) => Content::Note("This file is empty"),
+                    Some(Preview::Unknown) => Content::Note("No preview for this file"),
+                    None => Content::Note(match this.from {
+                        From::Disk(_) => "This file can't be read. It may have been moved or deleted.",
+                        From::Mail(..) => "This file can't be read from the email.",
+                    }),
                 };
                 this.replace(content, cx);
                 cx.notify();
@@ -100,6 +130,10 @@ fn place(path: &Path, home: Option<&Path>) -> String {
 impl Render for FilePreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
+        let (name, hint) = match &self.from {
+            From::Disk(p) => (p.file_name().unwrap_or_default().to_string_lossy().to_string(), place(p, std::env::home_dir().as_deref())),
+            From::Mail(_, _, file) => (file.name.clone(), "Click to save".into()),
+        };
         let mut facts = vec![];
         if let Content::Picture(_, Some(pages)) = self.content {
             facts.push(if pages == 1 { "1 page".into() } else { format!("{pages} pages") });
@@ -149,15 +183,9 @@ impl Render for FilePreview {
                     .gap_1()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.path.file_name().unwrap_or_default().to_string_lossy().to_string()),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                     .when(!facts.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.muted_foreground).child(facts.join(" · "))))
-                    .child(
-                        div().text_size(px(12.)).text_color(t.muted_foreground).child(place(&self.path, std::env::home_dir().as_deref())),
-                    ),
+                    .child(div().text_size(px(12.)).text_color(t.muted_foreground).child(hint)),
             )
     }
 }

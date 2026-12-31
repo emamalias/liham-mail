@@ -326,7 +326,7 @@ impl Compose {
     }
 
     fn preview(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) -> Entity<FilePreview> {
-        let preview = self.previews.entry(path.clone()).or_insert_with(|| cx.new(|cx| FilePreview::new(path, cx))).clone();
+        let preview = self.previews.entry(path.clone()).or_insert_with(|| cx.new(|cx| FilePreview::on_disk(path, cx))).clone();
         preview.update(cx, |p, cx| p.refresh(window.scale_factor(), cx));
         preview
     }

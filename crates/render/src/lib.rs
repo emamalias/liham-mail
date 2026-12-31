@@ -16,7 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
 
-pub use preview::{Preview, preview};
+pub use preview::{Preview, preview, preview_bytes};
 
 pub type PageId = u64;
 /// Fetches a picture and passes its bytes on, or None when it can't.
